@@ -210,8 +210,10 @@ class ContactedCandidateEvaluator:
             except Exception as e:
                 logger.warning("Could not initialize ranking components for contacted candidates: %s", e)
 
+        consecutive_failures = 0
         for cand in candidates:
             item = dict(cand)
+            failed_this_item = False
 
             # Perform filter review
             if has_filter and candidate_filter is not None:
@@ -219,10 +221,16 @@ class ContactedCandidateEvaluator:
                     item = candidate_filter._review_candidate(item)
                 except Exception as e:
                     logger.warning("Failed to filter contacted candidate %r: %s", item.get("title"), e)
+                    failed_this_item = True
                     item.setdefault("ai_review", {
                         "recommendation": "PENDING",
                         "reasoning": f"Review execution error: {e}",
                     })
+                    err_lower = str(e).lower()
+                    if "session limit" in err_lower or "rate limit" in err_lower or "quota" in err_lower:
+                        logger.warning("Stopping contacted evaluation early due to LLM quota/session limit.")
+                        evaluated.append(item)
+                        break
             else:
                 item.setdefault("ai_review", {
                     "recommendation": "UNREVIEWED",
@@ -251,8 +259,22 @@ class ContactedCandidateEvaluator:
                     item["feature_assessments"] = agent_score.get("feature_assessments", [])
                 except Exception as e:
                     logger.warning("Failed to score contacted candidate %r: %s", item.get("title"), e)
+                    failed_this_item = True
+                    err_lower = str(e).lower()
+                    if "session limit" in err_lower or "rate limit" in err_lower or "quota" in err_lower:
+                        logger.warning("Stopping contacted scoring early due to LLM quota/session limit.")
+                        evaluated.append(item)
+                        break
 
             evaluated.append(item)
+
+            if failed_this_item:
+                consecutive_failures += 1
+                if consecutive_failures >= 3:
+                    logger.warning("Stopping contacted evaluation early after %d consecutive failures.", consecutive_failures)
+                    break
+            else:
+                consecutive_failures = 0
 
         return evaluated
 
@@ -299,9 +321,26 @@ class ContactedCandidateEvaluator:
             hr_status = _find_field(recruiter_row, ["status", "durum", "aşama", "stage", "sonuç"])
             hr_notes = _find_field(
                 recruiter_row,
-                ["notes", "note", "not", "notlar", "review", "feedback", "yorum", "görüş", "değerlendirme", "reason"],
+                [
+                    "rejection/withdraw reasons",
+                    "rejection reason",
+                    "withdraw reason",
+                    "notes",
+                    "note",
+                    "not",
+                    "notlar",
+                    "review",
+                    "feedback",
+                    "yorum",
+                    "görüş",
+                    "değerlendirme",
+                    "reason",
+                ],
             )
-            hr_recruiter = _find_field(recruiter_row, ["recruiter", "ik", "sorumlu", "ekleyen", "assigned"])
+            hr_recruiter = _find_field(
+                recruiter_row,
+                ["interviewer name", "interviewer", "recruiter", "ik", "sorumlu", "ekleyen", "assigned"],
+            )
 
             ai_review = cand.get("ai_review") or {}
             ai_recommendation = ai_review.get("recommendation", "UNREVIEWED")
@@ -411,6 +450,15 @@ class ContactedCandidateEvaluator:
         if not hits:
             logger.info("No contacted candidate search hits found for %s", self.campaign_dir.name)
             return 0
+
+        max_candidates = int(self.config.get("analysis", {}).get("contacted_eval_max_candidates", 25))
+        if max_candidates > 0 and len(hits) > max_candidates:
+            logger.info(
+                "Capping contacted candidate evaluation from %d hits to %d (analysis.contacted_eval_max_candidates)",
+                len(hits),
+                max_candidates,
+            )
+            hits = hits[:max_candidates]
 
         logger.info(
             "Found %d contacted candidate search hit(s) for independent evaluation",

@@ -393,3 +393,47 @@ class TestReplenishmentWorkflow:
         assert "data scientist Turkey not working at ING" in prompt_arg
         assert "Previous Queries Already Used" in prompt_arg
 
+
+class TestContactedStorePerformance:
+    def test_large_contacted_list_o1_matching_speed(self):
+        import time
+
+        store = ContactedCandidatesStore()
+        rows = [{"Candidate Name": f"Candidate{i} Surname{i}"} for i in range(12000)]
+        rows.append({"Candidate Name": "Yiğit Can Özkaya"})
+        store._extract_from_df(pd.DataFrame(rows))
+
+        assert len(store.contacted_names) == 12001
+
+        candidates = [
+            {
+                "title": f"Engineer{i} Person{i} - Senior AI Developer | LinkedIn",
+                "url": f"https://www.linkedin.com/in/engineer{i}-person{i}-99999",
+            }
+            for i in range(497)
+        ]
+        candidates.extend([
+            {
+                "title": "Senior Staff Developer Overview Yiğit Can Özkaya Lead",
+                "url": "https://www.linkedin.com/in/unrelated",
+            },
+            {
+                "title": "Profile Overview",
+                "url": "https://github.com/yigitcanozkaya",
+            },
+            {
+                "title": "Some Profile",
+                "url": "https://www.linkedin.com/in/yigit-can-ozkaya-ab12cd/",
+            },
+        ])
+
+        start = time.perf_counter()
+        matches = [store.get_contacted_match(c) for c in candidates]
+        elapsed = time.perf_counter() - start
+
+        assert elapsed < 1.0, f"Matching 500 candidates against 12k names took too long: {elapsed:.3f}s"
+        assert matches[-3] is not None and matches[-3]["match_type"] == "title_phrase"
+        assert matches[-2] is not None and matches[-2]["match_type"] == "platform_slug"
+        assert matches[-1] is not None and matches[-1]["match_type"] == "linkedin_slug"
+
+

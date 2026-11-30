@@ -224,6 +224,11 @@ def extract_name_from_title(title: str) -> str:
 
 
 
+_LINKEDIN_SEGMENT_RE = re.compile(r"/(?:in|pub)/([^/?#]+)")
+_LINKEDIN_SUFFIX_RE = re.compile(r"-[0-9a-z]+$")
+_PLATFORM_SEGMENT_RE = re.compile(r"(?:github\.com|huggingface\.co|kaggle\.com)/([^/?#]+)")
+
+
 class ContactedCandidatesStore:
     """In-memory index of previously contacted candidates."""
 
@@ -231,6 +236,8 @@ class ContactedCandidatesStore:
         self.file_path: Path | None = Path(file_path).resolve() if file_path else None
         self.contacted_names: set[str] = set()
         self.contacted_urls: set[str] = set()
+        self.contacted_slugs: dict[str, str] = {}
+        self._max_name_words: int = 2
         self.contacted_records_by_name: dict[str, dict[str, Any]] = {}
         self.contacted_records_by_url: dict[str, dict[str, Any]] = {}
         if self.file_path:
@@ -391,6 +398,11 @@ class ContactedCandidatesStore:
                     self.contacted_names.add(cleaned)
                     if cleaned not in self.contacted_records_by_name:
                         self.contacted_records_by_name[cleaned] = row_dict
+                    words = cleaned.split()
+                    if len(words) >= 2:
+                        self._max_name_words = max(self._max_name_words, min(len(words), 5))
+                        self.contacted_slugs.setdefault("-".join(words), cleaned)
+                        self.contacted_slugs.setdefault("".join(words), cleaned)
 
             # 2. Extract URLs from identified URL columns
             found_urls = set()
@@ -413,8 +425,15 @@ class ContactedCandidatesStore:
                 if norm not in self.contacted_records_by_url:
                     self.contacted_records_by_url[norm] = row_dict
 
+    def _build_name_match(self, match_type: str, contacted: str) -> dict[str, Any]:
+        return {
+            "match_type": match_type,
+            "matched_key": contacted,
+            "recruiter_record": dict(self.contacted_records_by_name.get(contacted, {})),
+        }
+
     def get_contacted_match(self, candidate: dict[str, Any]) -> dict[str, Any] | None:
-        """Return match details and recruiter metadata if candidate matches contacted store."""
+        """Return match details and recruiter metadata if candidate matches contacted store in O(1)."""
         if self.is_empty():
             return None
 
@@ -428,55 +447,45 @@ class ContactedCandidatesStore:
                 "recruiter_record": dict(self.contacted_records_by_url.get(cand_url_norm, {})),
             }
 
+        # 2. Direct candidate name field match
+        direct_name = clean_candidate_name(candidate.get("name") or "")
+        if direct_name and direct_name in self.contacted_names:
+            return self._build_name_match("direct_name", direct_name)
+
+        # 3. Extracted title name match
         title = candidate.get("title") or ""
         title_name = extract_name_from_title(title)
+        if title_name and title_name in self.contacted_names:
+            return self._build_name_match("title_name", title_name)
+
+        # 4. Contiguous multi-word phrase match in normalized title
         norm_title = normalize_turkish_text(title)
+        if norm_title:
+            title_words = norm_title.split()
+            max_n = min(self._max_name_words, len(title_words))
+            for n in range(2, max_n + 1):
+                for i in range(len(title_words) - n + 1):
+                    phrase = " ".join(title_words[i : i + n])
+                    if phrase in self.contacted_names:
+                        return self._build_name_match("title_phrase", phrase)
+
+        # 5. LinkedIn & community platform URL slug match
         cand_url_lower = cand_url.lower()
+        if cand_url_lower and self.contacted_slugs:
+            li_match = _LINKEDIN_SEGMENT_RE.search(cand_url_lower)
+            if li_match:
+                seg = li_match.group(1)
+                if seg in self.contacted_slugs:
+                    return self._build_name_match("linkedin_slug", self.contacted_slugs[seg])
+                base_seg = _LINKEDIN_SUFFIX_RE.sub("", seg)
+                if base_seg and base_seg in self.contacted_slugs:
+                    return self._build_name_match("linkedin_slug", self.contacted_slugs[base_seg])
 
-        # Check explicit candidate name field if present
-        direct_name = clean_candidate_name(candidate.get("name") or "")
-
-        for contacted in self.contacted_names:
-            matched = False
-            match_type = ""
-            if direct_name and contacted == direct_name:
-                matched = True
-                match_type = "direct_name"
-            elif title_name and contacted == title_name:
-                matched = True
-                match_type = "title_name"
-            else:
-                words = contacted.split()
-                # If contacted name has 2+ words (first + last name), check phrase in title or url slug
-                if len(words) >= 2:
-                    # Word-boundary phrase search in full title
-                    if re.search(r"\b" + re.escape(contacted) + r"\b", norm_title):
-                        matched = True
-                        match_type = "title_phrase"
-                    else:
-                        # LinkedIn URL slug match (e.g. in/yigit-can-ozkaya or in/yigitcanozkaya)
-                        slug_dash = "-".join(words)
-                        slug_nodash = "".join(words)
-                        slug_pattern = rf"/(in|pub)/({re.escape(slug_dash)}|{re.escape(slug_nodash)})(-[0-9a-z]+)?(/|\?|$)"
-                        if re.search(slug_pattern, cand_url_lower):
-                            matched = True
-                            match_type = "linkedin_slug"
-                        else:
-                            # Community platform handle match (github.com/<slug>, huggingface.co/<slug>, kaggle.com/<slug>)
-                            platform_slug_pattern = (
-                                rf"(github\.com|huggingface\.co|kaggle\.com)/"
-                                rf"({re.escape(slug_dash)}|{re.escape(slug_nodash)})(/|\?|$)"
-                            )
-                            if re.search(platform_slug_pattern, cand_url_lower):
-                                matched = True
-                                match_type = "platform_slug"
-
-            if matched:
-                return {
-                    "match_type": match_type,
-                    "matched_key": contacted,
-                    "recruiter_record": dict(self.contacted_records_by_name.get(contacted, {})),
-                }
+            plat_match = _PLATFORM_SEGMENT_RE.search(cand_url_lower)
+            if plat_match:
+                seg = plat_match.group(1)
+                if seg in self.contacted_slugs:
+                    return self._build_name_match("platform_slug", self.contacted_slugs[seg])
 
         return None
 

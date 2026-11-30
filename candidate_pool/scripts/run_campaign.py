@@ -86,6 +86,11 @@ def main() -> None:
         action="store_true",
         help="Skip independent evaluation and comparison logging for contacted candidates",
     )
+    parser.add_argument(
+        "--enable-contacted-eval",
+        action="store_true",
+        help="Opt-in to post-report AI evaluation of eliminated contacted candidates",
+    )
     args = parser.parse_args()
 
     campaign_dir = args.campaign_dir.resolve()
@@ -202,8 +207,12 @@ def main() -> None:
             shortlist_path = ReportGenerator(campaign_dir, config).run()
             logger.info("Report complete: %s", shortlist_path)
 
-        # Independent evaluation of contacted candidates (excluded from campaign shortlist)
-        if not args.skip_contacted_eval and not args.queries_only and not args.search_only:
+        # Independent evaluation of contacted candidates (opt-in to preserve LLM quota)
+        contacted_eval_enabled = (
+            args.enable_contacted_eval
+            or bool(config.get("analysis", {}).get("enable_contacted_eval", False))
+        ) and not args.skip_contacted_eval
+        if contacted_eval_enabled and not args.queries_only and not args.search_only:
             try:
                 from contacted_evaluator import ContactedCandidateEvaluator
 
@@ -213,6 +222,10 @@ def main() -> None:
                     logger.info("Evaluated and recorded %d contacted candidate(s) for HR comparison", count)
             except Exception as e:
                 logger.warning("Contacted candidate evaluation failed: %s", e)
+        elif not args.queries_only and not args.search_only:
+            logger.info(
+                "Skipping post-report contacted candidate AI evaluation (opt-in via --enable-contacted-eval)"
+            )
     finally:
         # Also on failure: a crashed run must not leave a phase looking perpetually active.
         pipeline_status.clear(campaign_dir)
