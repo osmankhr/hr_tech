@@ -22,6 +22,18 @@ _ALLOWED_FIELDS = (
     "detail",
     "found",
     "updated_at",
+    "latest_issue",
+    "issue_count",
+)
+_ALLOWED_ISSUE_STR_FIELDS = (
+    "code",
+    "severity",
+    "title_tr",
+    "message_tr",
+    "action_tr",
+    "retry_at_tr",
+    "phase",
+    "last_seen",
 )
 
 
@@ -39,6 +51,22 @@ def _parse_timestamp(value: Any) -> datetime | None:
         return parsed.astimezone(timezone.utc)
     except (ValueError, OverflowError):
         return None
+
+
+def _sanitize_latest_issue(raw_issue: Any) -> dict[str, Any] | None:
+    if not isinstance(raw_issue, dict):
+        return None
+    sanitized: dict[str, Any] = {}
+    for field in _ALLOWED_ISSUE_STR_FIELDS:
+        val = raw_issue.get(field)
+        if isinstance(val, str) and val.strip():
+            sanitized[field] = val.strip()[:500]
+    count_val = _non_negative_int(raw_issue.get("count"))
+    if count_val is not None:
+        sanitized["count"] = count_val
+    if "code" not in sanitized or "message_tr" not in sanitized:
+        return None
+    return sanitized
 
 
 def _non_negative_int(value: Any) -> int | None:
@@ -193,10 +221,14 @@ def read_pipeline_progress(
         if normalized_phases:
             progress["phases"] = normalized_phases
 
-    for field in ("current", "total", "found"):
+    for field in ("current", "total", "found", "issue_count"):
         value = _non_negative_int(payload.get(field))
         if value is not None:
             progress[field] = value
+
+    latest_issue = _sanitize_latest_issue(payload.get("latest_issue"))
+    if latest_issue is not None:
+        progress["latest_issue"] = latest_issue
 
     return {field: progress[field] for field in _ALLOWED_FIELDS if field in progress}
 
@@ -235,16 +267,20 @@ def attach_pipeline_progress(
     campaigns_root: str | Path,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Copy a serialized pipeline run and attach transient progress while it is running."""
+    """Copy a serialized pipeline run and attach transient progress and error summary."""
+    from services.pipeline_error_service import build_run_error_summary
+
     serialized = dict(run)
     serialized["progress"] = None
-    if serialized.get("status") != "Running" or not serialized.get("campaign_dir"):
-        return serialized
-
-    serialized["progress"] = read_pipeline_progress(
-        serialized["campaign_dir"],
+    if serialized.get("status") == "Running" and serialized.get("campaign_dir"):
+        serialized["progress"] = read_pipeline_progress(
+            serialized["campaign_dir"],
+            campaigns_root=campaigns_root,
+            run_started_at=serialized.get("started_at"),
+            now=now,
+        )
+    serialized["error_summary"] = build_run_error_summary(
+        serialized,
         campaigns_root=campaigns_root,
-        run_started_at=serialized.get("started_at"),
-        now=now,
     )
     return serialized

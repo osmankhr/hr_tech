@@ -1,12 +1,70 @@
-import { Check, LoaderCircle } from "lucide-react";
+import { AlertTriangle, Check, Clock, LoaderCircle } from "lucide-react";
 import { Badge } from "../../components/ui/Badge";
-import { buildPipelineProgressView } from "./pipelineProgress";
+import { Button } from "../../components/ui/Button";
+import { buildPipelineAlertView, buildPipelineProgressView } from "./pipelineProgress";
 
-export function PipelineRunStatus({ run }) {
+export function PipelineRunStatus({ run, onInspectError }) {
   const progress = buildPipelineProgressView(run);
-  if (!progress) {
+  const alertView = buildPipelineAlertView(run);
+
+  if (!progress && !alertView) {
     return null;
   }
+
+  if (alertView) {
+    const isError = alertView.severity !== "warning";
+    return (
+      <div
+        className={`mt-4 overflow-hidden rounded-xl border px-4 py-4 sm:px-5 ${
+          isError
+            ? "border-red-200 bg-red-50/80"
+            : "border-amber-200 bg-amber-50/80"
+        }`}
+        role="alert"
+      >
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                isError ? "bg-red-100 text-red-700" : "bg-amber-100 text-amber-700"
+              }`}
+            >
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-semibold text-slate-900">{alertView.title}</p>
+                <Badge tone={isError ? "red" : "amber"}>
+                  {isError ? "Hata" : "Uyarı"}
+                </Badge>
+                {alertView.retryAt && (
+                  <span className="inline-flex items-center gap-1 rounded-full border border-indigo-200 bg-white px-2.5 py-0.5 text-xs font-medium text-indigo-700">
+                    <Clock className="h-3.5 w-3.5" />
+                    {alertView.retryAt}
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-sm text-slate-700">{alertView.message}</p>
+              {alertView.action && (
+                <p className="mt-1 text-xs font-medium text-slate-600">{alertView.action}</p>
+              )}
+            </div>
+          </div>
+
+          {onInspectError && (
+            <div className="shrink-0">
+              <Button variant="outline" onClick={() => onInspectError(run)}>
+                Hata Detayını Gör
+              </Button>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const liveIssue = progress.liveIssue;
 
   return (
     <div
@@ -101,6 +159,30 @@ export function PipelineRunStatus({ run }) {
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {liveIssue && (
+          <div className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-amber-900">
+                  {liveIssue.title_tr || "Canlı Uyarı"}
+                  {liveIssue.retry_at_tr ? ` • Tekrar: ${liveIssue.retry_at_tr}` : ""}
+                </p>
+                <p className="text-xs text-amber-800">{liveIssue.message_tr}</p>
+              </div>
+            </div>
+            {onInspectError && (
+              <Button
+                variant="outline"
+                onClick={() => onInspectError(run)}
+                className="shrink-0 text-xs"
+              >
+                Hata Detayını Gör
+              </Button>
+            )}
           </div>
         )}
       </div>

@@ -20,6 +20,9 @@ export function mapCampaignFromApi(campaign) {
     updatedAt: campaign.updated_at,
     candidates: campaign.candidate_count || 0,
     shortlisted: campaign.shortlisted_count || 0,
+    latestRunId: campaign.latest_run_id || null,
+    latestRunStatus: campaign.latest_run_status || null,
+    latestRunError: campaign.latest_run_error || null,
   };
 }
 

@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import pipeline_status
-from llm_provider import call_model_text
+from llm_provider import (
+    LLMQuotaExhaustedError,
+    call_model_text,
+    get_quota_exhausted_message,
+    is_quota_exhausted,
+)
 import prompt_trim
 from typesafe_client import ask_choice, ask_noul, ask_score
 
@@ -430,9 +435,14 @@ class CandidateFilter:
         reviewed: list[dict[str, Any]] = []
 
         def _review_one(index: int, candidate: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if is_quota_exhausted():
+                raise LLMQuotaExhaustedError(get_quota_exhausted_message())
             label = candidate.get("title") or candidate.get("url", "?")
             logger.info("[%d/%d] %s", index + 1, len(to_review), label)
-            return index, self._review_candidate(candidate)
+            result = self._review_candidate(candidate)
+            if is_quota_exhausted():
+                raise LLMQuotaExhaustedError(get_quota_exhausted_message())
+            return index, result
 
         if to_review:
             workers = min(self.max_workers, len(to_review))
@@ -446,12 +456,19 @@ class CandidateFilter:
                 }
                 # Counted here in the collecting thread rather than inside _review_one, so the
                 # status file has a single writer despite the pool.
-                for done, future in enumerate(as_completed(futures), 1):
-                    idx, result = future.result()
-                    reviewed_by_index[idx] = result
-                    pipeline_status.write(
-                        self.campaign_dir, "filter", current=done, total=len(to_review)
-                    )
+                try:
+                    for done, future in enumerate(as_completed(futures), 1):
+                        idx, result = future.result()
+                        reviewed_by_index[idx] = result
+                        pipeline_status.write(
+                            self.campaign_dir, "filter", current=done, total=len(to_review)
+                        )
+                        if is_quota_exhausted():
+                            raise LLMQuotaExhaustedError(get_quota_exhausted_message())
+                except LLMQuotaExhaustedError:
+                    for pending_future in futures:
+                        pending_future.cancel()
+                    raise
 
             reviewed = [reviewed_by_index[idx] for idx in sorted(reviewed_by_index)]
 

@@ -64,6 +64,10 @@ export const campaignApi = {
     return httpClient.get(`/campaigns/${id}/pipeline/runs`);
   },
 
+  getPipelineRunDiagnostics(id, runId) {
+    return httpClient.get(`/campaigns/${id}/pipeline/runs/${runId}/diagnostics`);
+  },
+
   getSearchResultsStatus(id) {
     return httpClient.get(`/campaigns/${id}/pipeline/search-results-status`);
   },

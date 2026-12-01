@@ -6,8 +6,9 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 
 from auth_utils import utc_now
 from core.auth import _get_owned_campaign, get_current_user
-from core.config import ALLOWED_COMMUNITY_PLATFORMS, DEFAULT_ACTIVITY_DAYS
+from core.config import ALLOWED_COMMUNITY_PLATFORMS, CANDIDATE_POOL_CAMPAIGNS_DIR, DEFAULT_ACTIVITY_DAYS
 from core.database import get_connection
+from pipeline_progress import attach_pipeline_progress
 from services.campaign_service import (
     _parse_platforms_json,
     _parse_template_locations,
@@ -18,6 +19,47 @@ from services.campaign_service import (
 )
 
 router = APIRouter(tags=["campaigns"])
+
+
+def _attach_latest_run_error(conn, rows) -> list[dict]:
+    """Attach latest pipeline run error/warning summary (if any) to campaign list items."""
+    campaigns = [dict(row) for row in rows]
+    if not campaigns:
+        return campaigns
+
+    latest_rows = conn.execute("""
+        SELECT
+            id,
+            campaign_id,
+            status,
+            campaign_dir,
+            error_message,
+            started_at,
+            completed_at
+        FROM pipeline_runs
+        WHERE id IN (
+            SELECT MAX(id)
+            FROM pipeline_runs
+            GROUP BY campaign_id
+        )
+    """).fetchall()
+
+    latest_by_campaign = {r["campaign_id"]: dict(r) for r in latest_rows}
+    for camp in campaigns:
+        latest = latest_by_campaign.get(camp.get("id"))
+        if not latest:
+            camp["latest_run_id"] = None
+            camp["latest_run_status"] = None
+            camp["latest_run_error"] = None
+            continue
+        enriched = attach_pipeline_progress(
+            latest,
+            campaigns_root=CANDIDATE_POOL_CAMPAIGNS_DIR,
+        )
+        camp["latest_run_id"] = latest.get("id")
+        camp["latest_run_status"] = latest.get("status")
+        camp["latest_run_error"] = enriched.get("error_summary")
+    return campaigns
 
 
 @router.get("/api/campaigns")
@@ -36,9 +78,10 @@ def list_campaigns(current_user=Depends(get_current_user)):
             WHERE created_by_user_id = ?
             ORDER BY created_at DESC
         """, (current_user["id"],)).fetchall()
+    result = _attach_latest_run_error(conn, rows)
     conn.close()
 
-    return [dict(row) for row in rows]
+    return result
 
 
 @router.get("/api/campaigns/active")
@@ -58,9 +101,10 @@ def list_active_campaigns(current_user=Depends(get_current_user)):
             WHERE status = 'Active' AND created_by_user_id = ?
             ORDER BY created_at DESC
         """, (current_user["id"],)).fetchall()
+    result = _attach_latest_run_error(conn, rows)
     conn.close()
 
-    return [dict(row) for row in rows]
+    return result
 
 
 @router.get("/api/campaigns/past")
@@ -80,9 +124,10 @@ def list_past_campaigns(current_user=Depends(get_current_user)):
             WHERE status = 'Past' AND created_by_user_id = ?
             ORDER BY created_at DESC
         """, (current_user["id"],)).fetchall()
+    result = _attach_latest_run_error(conn, rows)
     conn.close()
 
-    return [dict(row) for row in rows]
+    return result
 
 
 @router.post("/api/campaigns")

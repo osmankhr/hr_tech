@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import pipeline_issues
+
 logger = logging.getLogger(__name__)
 
 STATUS_FILENAME = "pipeline_status.json"
@@ -35,10 +37,22 @@ PHASE_LABELS = {
 # ranking then carry it forward, so the UI's stepper doesn't blink out mid-phase. Same process
 # throughout a run, so a module global is enough -- no need to re-read the file on every write.
 _planned_phases: list[str] | None = None
+_last_status_context: dict[str, Any] | None = None
 
 
 def _status_path(campaign_dir: Path) -> Path:
     return Path(campaign_dir) / "data" / STATUS_FILENAME
+
+
+def _write_payload_atomic(campaign_dir: Path, payload: dict[str, Any]) -> None:
+    path = _status_path(campaign_dir)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = path.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp_path, path)
+    except Exception:
+        logger.debug("Could not write pipeline status", exc_info=True)
 
 
 def write(
@@ -52,9 +66,11 @@ def write(
     phases: list[str] | None = None,
 ) -> None:
     """Record the phase now running, optionally with an item count within it."""
-    global _planned_phases
+    global _planned_phases, _last_status_context
     if phases:
         _planned_phases = list(phases)
+
+    pipeline_issues.set_active_run_context(campaign_dir, phase)
 
     payload: dict[str, Any] = {
         "phase": phase,
@@ -72,22 +88,46 @@ def write(
     if _planned_phases:
         payload["phases"] = list(_planned_phases)
 
-    path = _status_path(campaign_dir)
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Written via a temp file + atomic replace so the backend, which polls this on its own
-        # schedule, can never read a half-written file.
-        tmp_path = path.with_suffix(".json.tmp")
-        tmp_path.write_text(json.dumps(payload), encoding="utf-8")
-        os.replace(tmp_path, path)
-    except Exception:
-        logger.debug("Could not write pipeline status", exc_info=True)
+    latest_issue, issue_count = pipeline_issues.get_latest_issue_summary()
+    if latest_issue and issue_count > 0:
+        payload["latest_issue"] = latest_issue
+        payload["issue_count"] = issue_count
+
+    _last_status_context = {
+        "campaign_dir": Path(campaign_dir),
+        "payload": dict(payload),
+    }
+    _write_payload_atomic(Path(campaign_dir), payload)
+
+
+def notify_issue_updated() -> None:
+    """Refresh pipeline_status.json immediately when a live issue is recorded."""
+    if not _last_status_context:
+        return
+    campaign_dir = _last_status_context.get("campaign_dir")
+    base_payload = _last_status_context.get("payload")
+    if not campaign_dir or not isinstance(base_payload, dict):
+        return
+
+    latest_issue, issue_count = pipeline_issues.get_latest_issue_summary()
+    if not latest_issue or issue_count <= 0:
+        return
+
+    payload = {
+        **base_payload,
+        "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "latest_issue": latest_issue,
+        "issue_count": issue_count,
+    }
+    _last_status_context["payload"] = dict(payload)
+    _write_payload_atomic(campaign_dir, payload)
 
 
 def clear(campaign_dir: Path) -> None:
     """Drop the status file once the run is over, so a finished run reports no active phase."""
-    global _planned_phases
+    global _planned_phases, _last_status_context
     _planned_phases = None
+    _last_status_context = None
     try:
         _status_path(campaign_dir).unlink(missing_ok=True)
     except Exception:

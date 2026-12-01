@@ -45,6 +45,12 @@ export function buildPipelineProgressView(run) {
     return null;
   }
 
+  const liveIssue =
+    (run.error_summary && typeof run.error_summary === "object" ? run.error_summary : null) ||
+    (run.progress?.latest_issue && typeof run.progress.latest_issue === "object"
+      ? run.progress.latest_issue
+      : null);
+
   const progress = run.progress;
   if (!progress || !progress.phase) {
     return {
@@ -55,6 +61,7 @@ export function buildPipelineProgressView(run) {
       foundLabel: null,
       percentage: null,
       phases: [],
+      liveIssue,
     };
   }
 
@@ -84,6 +91,7 @@ export function buildPipelineProgressView(run) {
         ? `${found} candidates found so far`
         : null,
     percentage,
+    liveIssue,
     phases: phaseKeys.map((phaseKey, index) => ({
       key: phaseKey,
       label: PHASE_SHORT_LABELS[phaseKey] || phaseKey,
@@ -95,4 +103,39 @@ export function buildPipelineProgressView(run) {
             : "complete",
     })),
   };
+}
+
+export function buildPipelineAlertView(run) {
+  if (!run || run.status === "Running") {
+    return null;
+  }
+
+  const summary =
+    run.error_summary && typeof run.error_summary === "object" ? run.error_summary : null;
+
+  if (run.status === "Failed") {
+    return {
+      severity: summary?.severity || "error",
+      title: summary?.title_tr || "Kampanya Çalıştırması Başarısız Oldu",
+      message:
+        summary?.message_tr ||
+        "Kampanya çalışırken bir hata oluştu. Detayları görüntüleyip tekrar deneyebilirsiniz.",
+      action: summary?.action_tr || null,
+      retryAt: summary?.retry_at_tr || null,
+      issueCount: summary?.issue_count || 1,
+    };
+  }
+
+  if (run.status === "Completed" && summary) {
+    return {
+      severity: "warning",
+      title: summary.title_tr || "Kampanya Uyarılarla Tamamlandı",
+      message: summary.message_tr || "Çalıştırma sırasında bazı geçici uyarılar kaydedildi.",
+      action: summary.action_tr || null,
+      retryAt: summary.retry_at_tr || null,
+      issueCount: summary.issue_count || 1,
+    };
+  }
+
+  return null;
 }

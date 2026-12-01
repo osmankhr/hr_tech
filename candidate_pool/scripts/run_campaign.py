@@ -135,7 +135,11 @@ def main() -> None:
 
     run_all = not any([args.search_only, args.filter_only, args.rank_only, args.report_only, args.queries_only])
 
+    import pipeline_issues
     import pipeline_status
+    from llm_provider import LLMQuotaExhaustedError
+
+    pipeline_issues.reset(campaign_dir)
 
     ranking_enabled = config.get("ranking", {}).get("enabled", True)
     if args.force_ranking_redesign:
@@ -226,6 +230,13 @@ def main() -> None:
             logger.info(
                 "Skipping post-report contacted candidate AI evaluation (opt-in via --enable-contacted-eval)"
             )
+    except LLMQuotaExhaustedError as exc:
+        logger.error("Pipeline stopped early due to LLM quota/auth limit: %s", exc)
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except Exception as exc:
+        pipeline_issues.record_issue(f"{type(exc).__name__}: {exc}", campaign_dir=campaign_dir)
+        raise
     finally:
         # Also on failure: a crashed run must not leave a phase looking perpetually active.
         pipeline_status.clear(campaign_dir)

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { buildPipelineProgressView } from "./pipelineProgress.js";
+import { buildPipelineAlertView, buildPipelineProgressView } from "./pipelineProgress.js";
 
 
 test("builds filtering progress with candidate count and percentage", () => {
@@ -63,4 +63,46 @@ test("falls back gracefully before the first status file update", () => {
 
 test("returns null for a non-running run", () => {
   assert.equal(buildPipelineProgressView({ status: "Completed" }), null);
+});
+
+
+test("attaches live issue when running run encounters quota warning", () => {
+  const view = buildPipelineProgressView({
+    status: "Running",
+    progress: {
+      phase: "filter",
+      phases: ["queries", "search", "filter"],
+      current: 1,
+      total: 10,
+      latest_issue: {
+        code: "CLAUDE_SESSION_LIMIT",
+        title_tr: "Claude AI Oturum Limiti Aşıldı",
+        message_tr: "Saat 18:40 (TR) sonrası tekrar deneyin.",
+        retry_at_tr: "18:40 (TR)",
+      },
+    },
+  });
+
+  assert.equal(view.liveIssue.code, "CLAUDE_SESSION_LIMIT");
+  assert.equal(view.liveIssue.retry_at_tr, "18:40 (TR)");
+});
+
+
+test("builds alert view for failed run with Turkish error summary", () => {
+  const alert = buildPipelineAlertView({
+    status: "Failed",
+    error_summary: {
+      code: "CLAUDE_SESSION_LIMIT",
+      severity: "error",
+      title_tr: "Claude AI Oturum Limiti Aşıldı",
+      message_tr: "Claude AI oturum limiti aşıldı. Saat 18:40 (TR) sonrası tekrar deneyin.",
+      retry_at_tr: "18:40 (TR)",
+      issue_count: 3,
+    },
+  });
+
+  assert.equal(alert.severity, "error");
+  assert.equal(alert.title, "Claude AI Oturum Limiti Aşıldı");
+  assert.equal(alert.retryAt, "18:40 (TR)");
+  assert.equal(alert.issueCount, 3);
 });

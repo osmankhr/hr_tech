@@ -62,6 +62,14 @@ _profile_cooldowns: dict[str, float] = {}
 _cooldown_lock = threading.Lock()
 
 
+class LLMQuotaExhaustedError(RuntimeError):
+    """Raised to abort a batch when all available LLM providers hit quota/auth exhaustion."""
+
+
+_QUOTA_ABORT_THRESHOLD = 3
+_QUOTA_FATAL_CODES = {"CLAUDE_SESSION_LIMIT", "CLAUDE_AUTH_EXPIRED", "OPENROUTER_BUDGET_EXCEEDED"}
+
+
 # Cost/token usage was previously not captured at all -- `claude --print` was called without
 # --output-format json, so the CLI's cost/usage data was thrown away, not just unlogged. This
 # accumulates it across every Claude CLI call in a pipeline run (filter.py, generate_queries.py,
@@ -78,6 +86,36 @@ _usage_totals: dict[str, Any] = {
     "duration_ms": 0,
     "openrouter_fallback_calls": 0,
 }
+_quota_state: dict[str, Any] = {
+    "consecutive_failures": 0,
+    "exhausted": False,
+    "message": "",
+}
+
+
+def is_quota_exhausted() -> bool:
+    """Return True once repeated unrecoverable quota/auth failures warrant stopping the batch."""
+    with _usage_lock:
+        return bool(_quota_state["exhausted"])
+
+
+def get_quota_exhausted_message() -> str:
+    """Return the user-facing reason stored when quota exhaustion triggered."""
+    with _usage_lock:
+        return str(_quota_state["message"] or "Claude AI oturum limiti aşıldı.")
+
+
+def _record_live_issue(raw_message: str, *, provider: str | None = None, code: str | None = None) -> dict[str, Any] | None:
+    """Best-effort live issue capture into pipeline_issues.json + pipeline_status.json."""
+    try:
+        import pipeline_issues
+        import pipeline_status
+
+        entry = pipeline_issues.record_issue(raw_message, code=code, provider=provider)
+        pipeline_status.notify_issue_updated()
+        return entry
+    except Exception:
+        return None
 
 
 def get_usage_summary() -> dict[str, Any]:
@@ -92,6 +130,7 @@ def reset_usage_summary() -> None:
         for key in _usage_totals:
             _usage_totals[key] = 0 if not isinstance(_usage_totals[key], float) else 0.0
         _openrouter_state.update(spent_usd=0.0, fallback_logged=False, budget_logged=False)
+        _quota_state.update(consecutive_failures=0, exhausted=False, message="")
 
 
 def _record_usage(usage_json: dict[str, Any]) -> None:
@@ -103,6 +142,7 @@ def _record_usage(usage_json: dict[str, Any]) -> None:
         _usage_totals["cache_creation_input_tokens"] += int(usage.get("cache_creation_input_tokens") or 0)
         _usage_totals["cost_usd"] += float(usage_json.get("total_cost_usd") or 0.0)
         _usage_totals["duration_ms"] += int(usage_json.get("duration_ms") or 0)
+        _quota_state["consecutive_failures"] = 0
 
 
 def _run_text(cmd: list[str], cwd: Path | None = None) -> str:
@@ -267,12 +307,12 @@ def _call_openrouter(
             _usage_totals["errors"] += 1
     if over_budget:
         if first_budget_log:
-            logger.error(
-                "OpenRouter spend guard: $%.2f spent this run (limit $%.2f, "
-                "CANDIDATE_POOL_OPENROUTER_MAX_USD); further OpenRouter calls are skipped.",
-                _openrouter_state["spent_usd"],
-                budget,
+            msg = (
+                f"OpenRouter spend guard: ${_openrouter_state['spent_usd']:.2f} spent this run "
+                f"(limit ${budget:.2f}, CANDIDATE_POOL_OPENROUTER_MAX_USD); further OpenRouter calls are skipped."
             )
+            logger.error("%s", msg)
+            _record_live_issue(msg, provider="openrouter", code="OPENROUTER_BUDGET_EXCEEDED")
         return None
 
     try:
@@ -291,11 +331,13 @@ def _call_openrouter(
         logger.error("OpenRouter config error: %s", e)
         with _usage_lock:
             _usage_totals["errors"] += 1
+        _record_live_issue(f"OpenRouter config error: {e}", provider="openrouter")
         return None
-    except Exception:
+    except Exception as e:
         logger.exception("OpenRouter call failed")
         with _usage_lock:
             _usage_totals["errors"] += 1
+        _record_live_issue(f"OpenRouter call failed: {e}", provider="openrouter")
         return None
 
     usage = client.last_usage or {}
@@ -314,12 +356,40 @@ def _call_openrouter(
     return text
 
 
+def _note_fatal_quota_check() -> None:
+    """Trip early-abort state when consecutive unrecoverable quota/auth issues cross threshold."""
+    try:
+        import pipeline_issues
+
+        latest_issue, _ = pipeline_issues.get_latest_issue_summary()
+    except Exception:
+        latest_issue = None
+
+    if not latest_issue or latest_issue.get("code") not in _QUOTA_FATAL_CODES:
+        return
+
+    with _usage_lock:
+        _quota_state["consecutive_failures"] += 1
+        if _quota_state["consecutive_failures"] >= _QUOTA_ABORT_THRESHOLD and not _quota_state["exhausted"]:
+            _quota_state["exhausted"] = True
+            _quota_state["message"] = latest_issue.get("message_tr") or "Claude AI oturum limiti aşıldı."
+            logger.error(
+                "Aborting LLM batch after %d consecutive %s failures: %s",
+                _quota_state["consecutive_failures"],
+                latest_issue.get("code"),
+                _quota_state["message"],
+            )
+
+
 def _claude_with_openrouter_fallback(
     cmd: list[str], *, prompt: str, model: str, system: str | None, timeout: int, stage: str | None = None
 ) -> str | None:
     text = _call_claude_chain(cmd, prompt=prompt, timeout=timeout)
-    if text is not None or not _openrouter_fallback_enabled():
+    if text is not None:
         return text
+    if not _openrouter_fallback_enabled():
+        _note_fatal_quota_check()
+        return None
     with _usage_lock:
         _usage_totals["openrouter_fallback_calls"] = _usage_totals.get("openrouter_fallback_calls", 0) + 1
         first = not _openrouter_state["fallback_logged"]
@@ -330,7 +400,10 @@ def _claude_with_openrouter_fallback(
             "run limit $%s). Further fallbacks this run are not logged individually.",
             _openrouter_budget_usd(),
         )
-    return _call_openrouter(prompt=prompt, model=model, system=system, timeout=timeout, stage=stage)
+    fallback_text = _call_openrouter(prompt=prompt, model=model, system=system, timeout=timeout, stage=stage)
+    if fallback_text is None:
+        _note_fatal_quota_check()
+    return fallback_text
 
 
 def _call_claude_chain(cmd: list[str], *, prompt: str, timeout: int) -> str | None:
@@ -473,9 +546,10 @@ def _cli_error_text(result: subprocess.CompletedProcess) -> str:
 
 
 def _note_cli_failure(profile_label: str | None, error_text: str) -> None:
-    """Count the error and cool the profile down if the failure looks like an expired login."""
+    """Count the error, record structured live issue, and cool down expired auth profiles."""
     with _usage_lock:
         _usage_totals["errors"] += 1
+    _record_live_issue(error_text, provider="claude")
     lowered = error_text.lower()
     if profile_label and any(marker in lowered for marker in _AUTH_ERROR_MARKERS):
         with _cooldown_lock:
@@ -530,6 +604,7 @@ def _call_claude_cli(
         logger.warning("claude CLI timed out (profile=%s)", profile_label)
         with _usage_lock:
             _usage_totals["errors"] += 1
+        _record_live_issue(f"claude CLI timed out after {timeout}s (profile={profile_label})", provider="claude")
         return None, True
 
     if result.returncode != 0:

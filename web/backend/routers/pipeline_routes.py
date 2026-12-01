@@ -509,6 +509,58 @@ def list_pipeline_runs(campaign_id: int, current_user=Depends(get_current_user))
     ]
 
 
+@router.get("/api/campaigns/{campaign_id}/pipeline/runs/{run_id}/diagnostics")
+def get_pipeline_run_diagnostics(
+    campaign_id: int,
+    run_id: int,
+    current_user=Depends(get_current_user),
+):
+    """Return user-friendly Turkish diagnostics and (for admins) sanitized technical logs."""
+    from services.pipeline_error_service import load_run_diagnostics
+
+    conn = get_connection()
+    try:
+        if not _get_owned_campaign(conn, campaign_id, current_user):
+            raise HTTPException(status_code=404, detail="Campaign not found")
+
+        row = conn.execute(
+            """
+            SELECT
+                id,
+                campaign_id,
+                run_type,
+                status,
+                command,
+                campaign_dir,
+                artifact_path,
+                error_message,
+                started_at,
+                completed_at,
+                accepted_candidates,
+                ranked_candidates
+            FROM pipeline_runs
+            WHERE id = ? AND campaign_id = ?
+            """,
+            (run_id, campaign_id),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if not row:
+        raise HTTPException(status_code=404, detail="Pipeline run not found")
+
+    run_dict = attach_pipeline_progress(
+        dict(row),
+        campaigns_root=CANDIDATE_POOL_CAMPAIGNS_DIR,
+    )
+    include_technical_logs = str(current_user["role"] or "").lower() == "admin"
+    return load_run_diagnostics(
+        run_dict,
+        campaigns_root=CANDIDATE_POOL_CAMPAIGNS_DIR,
+        include_technical_logs=include_technical_logs,
+    )
+
+
 @router.get("/api/campaigns/{campaign_id}/pipeline/events")
 def stream_pipeline_events(
     campaign_id: int,

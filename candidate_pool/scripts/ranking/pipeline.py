@@ -9,6 +9,11 @@ from typing import Any
 
 import pipeline_status
 import prompt_trim
+from llm_provider import (
+    LLMQuotaExhaustedError,
+    get_quota_exhausted_message,
+    is_quota_exhausted,
+)
 
 from .agents.candidate_scorer_agent import CandidateScorerAgent
 from .agents.feature_designer_agent import FeatureDesignerAgent
@@ -85,6 +90,8 @@ class RankingPipeline:
         total_candidates = len(candidates)
 
         def _score_one(source_index: int, candidate: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            if is_quota_exhausted():
+                raise LLMQuotaExhaustedError(get_quota_exhausted_message())
             label = candidate.get("title") or candidate.get("url") or "unknown"
             logger.info("[Rank %d/%d] %s", source_index + 1, total_candidates, label)
 
@@ -94,6 +101,8 @@ class RankingPipeline:
                 scoring_policy=scoring_policy,
                 text_chars=self.text_chars,
             )
+            if is_quota_exhausted():
+                raise LLMQuotaExhaustedError(get_quota_exhausted_message())
             manual = grader.grade(
                 candidate=candidate,
                 feature_assessments=agent_score["feature_assessments"],
@@ -131,14 +140,21 @@ class RankingPipeline:
                     for offset, candidate in enumerate(batch)
                 }
 
-                for future in as_completed(future_map):
-                    ranked_with_source_index.append(future.result())
-                    pipeline_status.write(
-                        self.campaign_dir,
-                        "ranking",
-                        current=len(ranked_with_source_index),
-                        total=total_candidates,
-                    )
+                try:
+                    for future in as_completed(future_map):
+                        ranked_with_source_index.append(future.result())
+                        pipeline_status.write(
+                            self.campaign_dir,
+                            "ranking",
+                            current=len(ranked_with_source_index),
+                            total=total_candidates,
+                        )
+                        if is_quota_exhausted():
+                            raise LLMQuotaExhaustedError(get_quota_exhausted_message())
+                except LLMQuotaExhaustedError:
+                    for pending_future in future_map:
+                        pending_future.cancel()
+                    raise
 
         ranked_with_source_index.sort(key=lambda item: item[0])
         ranked = [item[1] for item in ranked_with_source_index]

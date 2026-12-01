@@ -18,6 +18,7 @@ import { CampaignPanel } from "../features/campaigns/CampaignPanel";
 import { PipelineCampaignCreateForm } from "../features/campaigns/PipelineCampaignCreateForm";
 import { PipelineConfigEditModal } from "../features/campaigns/PipelineConfigEditModal";
 import { PipelineConfigVersionList } from "../features/campaigns/PipelineConfigVersionList";
+import { PipelineErrorModal } from "../features/campaigns/PipelineErrorModal";
 import { PipelineRunStatus } from "../features/campaigns/PipelineRunStatus";
 import { CandidateDetailModal } from "../features/candidates/CandidateDetailModal";
 import { CandidateEditModal } from "../features/candidates/CandidateEditModal";
@@ -155,6 +156,11 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
   const [configEditOpen, setConfigEditOpen] = useState(false);
   const [configEditBusy, setConfigEditBusy] = useState(false);
   const [configEditError, setConfigEditError] = useState("");
+  const [diagnosticsModalOpen, setDiagnosticsModalOpen] = useState(false);
+  const [diagnosticsTarget, setDiagnosticsTarget] = useState(null);
+  const [diagnosticsData, setDiagnosticsData] = useState(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [diagnosticsError, setDiagnosticsError] = useState("");
   const autoImportedRunIdsRef = useRef(new Set());
 
   const activeCampaigns = useMemo(
@@ -225,6 +231,17 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
     () => pipelineRuns.find((run) => run.status === "Running") || null,
     [pipelineRuns]
   );
+
+  const bannerPipelineRun = useMemo(() => {
+    if (activePipelineRun) {
+      return activePipelineRun;
+    }
+    const latestRun = pipelineRuns[0];
+    if (latestRun && (latestRun.status === "Failed" || latestRun.error_summary)) {
+      return latestRun;
+    }
+    return null;
+  }, [activePipelineRun, pipelineRuns]);
 
   const currentConfigVersion = useMemo(
     () => configVersions.find((version) => version.isCurrent) || null,
@@ -566,6 +583,8 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
         loadDashboardCandidates().catch(() => {});
         refreshArtifactStatuses([pipelineCampaignId]).catch(() => {});
         loadConfigVersions(pipelineCampaignId).catch(() => {});
+      } else if (run.status === "Failed") {
+        loadCampaigns().catch(() => {});
       }
     };
 
@@ -1055,11 +1074,40 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
     }
   };
 
+  const openRunDiagnostics = useCallback(
+    async (campaignId, run, campaignNameOverride = "") => {
+      if (!campaignId || !run?.id) return;
+      const camp =
+        campaigns.find((item) => String(item.id) === String(campaignId)) || null;
+      const resolvedName =
+        campaignNameOverride || camp?.campaignName || selectedPipelineCampaign?.campaignName || "";
+      setDiagnosticsTarget({ campaignId, run, campaignName: resolvedName });
+      setDiagnosticsModalOpen(true);
+      setDiagnosticsLoading(true);
+      setDiagnosticsError("");
+      setDiagnosticsData(null);
+
+      try {
+        const data = await campaignApi.getPipelineRunDiagnostics(campaignId, run.id);
+        setDiagnosticsData(data);
+      } catch (err) {
+        setDiagnosticsError(err?.message || "Hata detayları alınamadı.");
+      } finally {
+        setDiagnosticsLoading(false);
+      }
+    },
+    [campaigns, selectedPipelineCampaign]
+  );
+
   const renderCampaignExportActions = (campaign) => {
     const campaignId = campaign?.id;
     const artifactStatus = getArtifactStatus(campaignId);
     const searchBusy = Boolean(campaignExportBusy[`${campaignId}:search`]);
     const rankedBusy = Boolean(campaignExportBusy[`${campaignId}:ranked`]);
+    const latestRunError = campaign?.latestRunError;
+    const latestRunId = campaign?.latestRunId;
+    const isFailedError =
+      campaign?.latestRunStatus === "Failed" || latestRunError?.severity === "error";
 
     return (
       <>
@@ -1097,6 +1145,30 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
             ? "Exporting ranked CSV..."
             : "Export Ranked CSV"}
         </button>
+        {latestRunError && latestRunId && (
+          <button
+            type="button"
+            onClick={() =>
+              openRunDiagnostics(
+                campaignId,
+                {
+                  id: latestRunId,
+                  status: campaign.latestRunStatus,
+                  error_summary: latestRunError,
+                },
+                campaign.campaignName
+              )
+            }
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition ${
+              isFailedError
+                ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
+                : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
+            }`}
+          >
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{isFailedError ? "Hata Var — Gör" : "Uyarı — Gör"}</span>
+          </button>
+        )}
       </>
     );
   };
@@ -1397,7 +1469,10 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
                   </div>
                 )}
 
-                <PipelineRunStatus run={activePipelineRun} />
+                <PipelineRunStatus
+                  run={bannerPipelineRun}
+                  onInspectError={(run) => openRunDiagnostics(pipelineCampaignId, run)}
+                />
 
                 {pipelineError && (
                   <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -1514,7 +1589,21 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
                           Ranked candidates: {run.ranked_candidates}
                         </p>
                       )}
-                      {run.error_message && <p className="mt-1 text-xs text-red-600">Error: {run.error_message}</p>}
+                      {(run.status === "Failed" || run.error_summary || run.error_message) && (
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/70 px-3 py-2">
+                          <p className="text-xs font-medium text-red-700">
+                            {run.error_summary?.message_tr ||
+                              "Kampanya çalışırken bir hata oluştu."}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => openRunDiagnostics(pipelineCampaignId, run)}
+                            className="shrink-0 rounded-md border border-red-300 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                          >
+                            Hata Detayını Gör
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ))}
                   {pipelineRuns.length === 0 && <p className="text-sm text-slate-500">No runs yet.</p>}
@@ -1668,6 +1757,27 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
         onSave={saveConfigEdit}
         saving={configEditBusy}
         error={configEditError}
+      />
+
+      <PipelineErrorModal
+        open={diagnosticsModalOpen}
+        onClose={() => setDiagnosticsModalOpen(false)}
+        campaignName={diagnosticsTarget?.campaignName || ""}
+        run={diagnosticsTarget?.run || null}
+        diagnostics={diagnosticsData}
+        loading={diagnosticsLoading}
+        error={diagnosticsError}
+        isAdmin={currentUser?.role === "admin"}
+        onRefresh={
+          diagnosticsTarget
+            ? () =>
+                openRunDiagnostics(
+                  diagnosticsTarget.campaignId,
+                  diagnosticsTarget.run,
+                  diagnosticsTarget.campaignName
+                )
+            : null
+        }
       />
     </div>
   );

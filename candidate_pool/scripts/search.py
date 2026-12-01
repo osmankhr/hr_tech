@@ -596,8 +596,15 @@ class ExaSearcher:
                 num_results=self.num_results,
                 contents=contents,
             )
-        except Exception:
+        except Exception as exc:
             logger.exception("Exa search failed for query %r", query)
+            try:
+                import pipeline_issues
+
+                pipeline_issues.record_issue(f"Exa search failed: {exc}", provider="exa", campaign_dir=self.campaign_dir)
+                pipeline_status.notify_issue_updated()
+            except Exception:
+                pass
             return []
 
         loc_lower = (loc_name or "").strip().lower()
