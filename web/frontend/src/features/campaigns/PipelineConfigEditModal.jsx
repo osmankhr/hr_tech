@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Modal } from "../../components/ui/Modal";
 import { Button } from "../../components/ui/Button";
 import { PlatformSourceSelector } from "./PlatformSourceSelector";
+import { TurkishEligibilityToggle } from "./TurkishEligibilityToggle";
 
 export function PipelineConfigEditModal({
   initialConfig,
@@ -28,6 +29,7 @@ export function PipelineConfigEditModal({
           : [{ name: "", hint: "" }],
       platforms: Array.isArray(initialConfig.platforms) ? initialConfig.platforms : [],
       activityDays: Number(initialConfig.activityDays || 180),
+      requireTurkishEligibility: Boolean(initialConfig.requireTurkishEligibility),
       jobDescription: initialConfig.jobDescription || "",
       filterCriteria: initialConfig.filterCriteria || "",
     });
@@ -75,6 +77,7 @@ export function PipelineConfigEditModal({
       locations: cleanedLocations,
       platforms: Array.isArray(form.platforms) ? form.platforms : [],
       activityDays: Number(form.activityDays || 180),
+      requireTurkishEligibility: Boolean(form.requireTurkishEligibility),
       jobDescription: form.jobDescription,
       filterCriteria: form.filterCriteria,
     });
@@ -165,6 +168,11 @@ export function PipelineConfigEditModal({
         activityDays={form.activityDays ?? 180}
         onPlatformsChange={(nextPlatforms) => updateField("platforms", nextPlatforms)}
         onActivityDaysChange={(nextDays) => updateField("activityDays", nextDays)}
+      />
+
+      <TurkishEligibilityToggle
+        checked={Boolean(form.requireTurkishEligibility)}
+        onChange={(nextVal) => updateField("requireTurkishEligibility", nextVal)}
       />
 
       <div className="mt-4 grid gap-4 xl:grid-cols-2">

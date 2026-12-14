@@ -42,6 +42,7 @@ from services.campaign_service import (
     _link_skill_names_to_campaign,
     _load_best_available_pipeline_candidates,
     _next_candidate_code,
+    _parse_bool_flag,
     _parse_platforms_json,
     _pipeline_results_summary,
     _pipeline_stage_from_status,
@@ -115,6 +116,7 @@ def setup_pipeline_campaign(
     filter_criteria: str = Form(...),
     platforms_json: Optional[str] = Form(default=None),
     activity_days: Optional[int] = Form(default=DEFAULT_ACTIVITY_DAYS),
+    require_turkish_eligibility: Optional[str] = Form(default="true"),
     current_user=Depends(get_current_user),
 ):
     conn = get_connection()
@@ -135,6 +137,7 @@ def setup_pipeline_campaign(
     try:
         cleaned_platforms = _parse_platforms_json(platforms_json)
         validated_activity_days = _validate_activity_days(activity_days)
+        require_turkish = _parse_bool_flag(require_turkish_eligibility, default=True)
     except HTTPException:
         conn.close()
         raise
@@ -188,6 +191,7 @@ def setup_pipeline_campaign(
             max_candidates=None,
             platforms=cleaned_platforms,
             activity_days=validated_activity_days,
+            require_turkish_eligibility=require_turkish,
         ),
         encoding="utf-8",
     )
@@ -197,6 +201,7 @@ def setup_pipeline_campaign(
         cleaned_locations,
         pipeline_name=pipeline_name,
         job_description=job_description,
+        require_turkish_eligibility=require_turkish,
     )
     full_filter_criteria = (
         f"{mandatory_clause}\n{filter_criteria}" if mandatory_clause else filter_criteria
@@ -312,6 +317,7 @@ def update_pipeline_config(
     filter_criteria: str = Form(...),
     platforms_json: Optional[str] = Form(default=None),
     activity_days: Optional[int] = Form(default=DEFAULT_ACTIVITY_DAYS),
+    require_turkish_eligibility: Optional[str] = Form(default="true"),
     current_user=Depends(get_current_user),
 ):
     conn = get_connection()
@@ -324,6 +330,7 @@ def update_pipeline_config(
     try:
         cleaned_platforms = _parse_platforms_json(platforms_json)
         validated_activity_days = _validate_activity_days(activity_days)
+        require_turkish = _parse_bool_flag(require_turkish_eligibility, default=True)
     except HTTPException:
         conn.close()
         raise
@@ -407,6 +414,7 @@ def update_pipeline_config(
             max_candidates=None,
             platforms=cleaned_platforms,
             activity_days=validated_activity_days,
+            require_turkish_eligibility=require_turkish,
         ),
         encoding="utf-8",
     )
@@ -416,6 +424,7 @@ def update_pipeline_config(
         cleaned_locations,
         pipeline_name=pipeline_name,
         job_description=job_description,
+        require_turkish_eligibility=require_turkish,
     )
     full_filter_criteria = (
         f"{mandatory_clause}\n{filter_criteria}" if mandatory_clause else filter_criteria

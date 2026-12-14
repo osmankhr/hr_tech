@@ -114,6 +114,50 @@ class PlatformSettingsAndConfigTests(unittest.TestCase):
                 )
             self.assertEqual(ctx2.exception.status_code, 400)
 
+    def test_require_turkish_eligibility_yaml_and_criteria_round_trip(self):
+        p_on = Path(self.temp_dir.name) / "camp_tr_on"
+        (p_on / "input").mkdir(parents=True, exist_ok=True)
+        yaml_on = main._build_campaign_yaml(
+            name="Java Engineer",
+            description="Backend team",
+            locations=[{"name": "turkey", "hint": "Istanbul"}],
+            platforms=["github"],
+            activity_days=90,
+            require_turkish_eligibility=True,
+        )
+        (p_on / "campaign.yaml").write_text(yaml_on, encoding="utf-8")
+        (p_on / "input" / "job_description.md").write_text("# JD", encoding="utf-8")
+        (p_on / "input" / "filter_criteria_raw.md").write_text("# Criteria", encoding="utf-8")
+
+        read_on = main._read_pipeline_config_files(p_on)
+        self.assertTrue(read_on["require_turkish_eligibility"])
+
+        clause_on = main._build_mandatory_criteria_clause(
+            [{"name": "turkey", "hint": ""}],
+            pipeline_name="Java Engineer",
+            job_description="Senior Java",
+            require_turkish_eligibility=True,
+        )
+        self.assertIn("Turkish Citizenship / Work Authorization & Turkish Language Requirement", clause_on)
+
+        p_off = Path(self.temp_dir.name) / "camp_tr_off"
+        (p_off / "input").mkdir(parents=True, exist_ok=True)
+        yaml_off = main._build_campaign_yaml(
+            name="Global Engineer",
+            description="Global team",
+            locations=[{"name": "us", "hint": ""}],
+            require_turkish_eligibility=False,
+        )
+        (p_off / "campaign.yaml").write_text(yaml_off, encoding="utf-8")
+        read_off = main._read_pipeline_config_files(p_off)
+        self.assertFalse(read_off["require_turkish_eligibility"])
+
+        clause_off = main._build_mandatory_criteria_clause(
+            [{"name": "us", "hint": ""}],
+            require_turkish_eligibility=False,
+        )
+        self.assertNotIn("Turkish Citizenship / Work Authorization", clause_off)
+
 
 if __name__ == "__main__":
     unittest.main()

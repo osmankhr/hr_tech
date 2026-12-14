@@ -77,10 +77,25 @@ def is_ing_affiliated(text: Optional[str]) -> bool:
 _MANDATORY_CRITERIA_END_MARKER = "<!-- END MANDATORY CRITERIA -->"
 
 
+def _parse_bool_flag(value, default: bool = True) -> bool:
+    """Normalize form/JSON boolean flags cleanly."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    cleaned = str(value).strip().lower()
+    if cleaned in ("1", "true", "yes", "on"):
+        return True
+    if cleaned in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
 def _build_mandatory_criteria_clause(
     locations,
     pipeline_name: str = "",
     job_description: str = "",
+    require_turkish_eligibility: bool = False,
 ) -> str:
     lines = []
 
@@ -119,7 +134,20 @@ def _build_mandatory_criteria_clause(
         "",
     ])
 
-    # 5. Evidence Verification & Social Feed Stripping
+    # 5. Turkish Citizenship / Work Authorization & Turkish Language Requirement (when enabled)
+    if require_turkish_eligibility:
+        lines.extend([
+            "## Turkish Citizenship / Work Authorization & Turkish Language Requirement (hard filter)",
+            "",
+            "This role at ING Hubs Türkiye requires legal work authorization in Turkey (Turkish citizenship) AND fluent Turkish language proficiency.",
+            "- NEVER infer nationality or eligibility solely from a candidate's name.",
+            "- ELIGIBLE (can ACCEPT if role criteria are met): Positive observable profile evidence of Turkish ties & Turkish fluency — such as a degree/high school in Turkey (ODTÜ/METU, İTÜ, Boğaziçi, Bilkent, Koç, Sabancı, İstanbul Üni, Ege, etc.), OR 'Turkish / Türkçe' listed as Native or bilingual proficiency, OR fluent Turkish text in the profile, OR established multi-year employment at domestic Turkish companies/banks without contradictory foreign-only education/language signals.",
+            "- NOT_ELIGIBLE (MUST REJECT): University education and/or prior career history are clearly based abroad (e.g. Iran, India, Pakistan, Russia, etc.) with NO evidence of Turkish citizenship, Turkish degree education, or native/bilingual Turkish fluency (even if the LinkedIn header says 'Istanbul, Türkiye' or lists Turkish only as 'Professional working proficiency').",
+            "- UNCERTAIN (mark PENDING for manual HR review): Location says Türkiye/Istanbul, but profile lacks education, language, and identifiable domestic employer history.",
+            "",
+        ])
+
+    # 6. Evidence Verification & Social Feed Stripping
     lines.extend([
         "## Evidence Verification Rule",
         "",
@@ -180,6 +208,7 @@ def _build_campaign_yaml(
     max_candidates: Optional[int] = None,
     platforms: Optional[list[str]] = None,
     activity_days: int = DEFAULT_ACTIVITY_DAYS,
+    require_turkish_eligibility: bool = True,
 ):
     """Build the campaign.yaml file content for a pipeline campaign."""
     normalized_platforms = [
@@ -226,6 +255,7 @@ def _build_campaign_yaml(
 
     lines.extend([
         "  model: claude-sonnet-5",
+        f"  require_turkish_eligibility: {'true' if require_turkish_eligibility else 'false'}",
         "",
         "ranking:",
         "  enabled: true",
@@ -282,6 +312,7 @@ def _read_pipeline_config_files(pipeline_dir: Path) -> dict:
     name, description, locations = "", "", []
     platforms: list[str] = []
     activity_days: int = DEFAULT_ACTIVITY_DAYS
+    require_turkish_eligibility: bool = False
     if campaign_yaml_path.exists():
         try:
             parsed = yaml.safe_load(campaign_yaml_path.read_text(encoding="utf-8")) or {}
@@ -289,6 +320,8 @@ def _read_pipeline_config_files(pipeline_dir: Path) -> dict:
             description = parsed.get("description") or ""
             locations = parsed.get("locations") or []
             search_cfg = parsed.get("search") or {}
+            filter_cfg = parsed.get("filter") or {}
+            require_turkish_eligibility = bool(filter_cfg.get("require_turkish_eligibility", False))
             raw_platforms = search_cfg.get("platforms")
             if isinstance(raw_platforms, list):
                 platforms = [
@@ -322,6 +355,7 @@ def _read_pipeline_config_files(pipeline_dir: Path) -> dict:
         "locations": locations,
         "platforms": platforms,
         "activity_days": activity_days,
+        "require_turkish_eligibility": require_turkish_eligibility,
         "job_description": job_description,
         "filter_criteria": filter_criteria,
     }

@@ -39,7 +39,7 @@ Rules:
 - Do NOT repeat the same query with minor wording changes
 - Do NOT include location words that might over-restrict results unless the location is a country
   (e.g. prefer "data scientist Turkey" over "data scientist Istanbul" to cast a wider net)
-- HARD EXCLUSION: Every query must explicitly include a negative employment signal indicating that the target candidate does not work for ING (e.g. "not working at ING", "does not work for ING", "excluding ING employees"). This exclusion should be expressed in the query itself and must not otherwise restrict relevant roles, skills, industries, or employers."""
+- HARD EXCLUSION: Every query must explicitly include a negative employment signal indicating that the target candidate does not work for ING (e.g. "not working at ING", "does not work for ING", "excluding ING employees"). This exclusion should be expressed in the query itself and must not otherwise restrict relevant roles, skills, industries, or employers.{eligibility_guidance}"""
 
 _SINGLE_QUERY_PROMPT_TEMPLATE = """\
 ## Job Description
@@ -61,7 +61,14 @@ Target location / audience: **{location_name}**{location_hint}
 - Do NOT repeat or slightly rephrase any of the previous queries
 - Do NOT include location words that might over-restrict results unless the location is a country
   (e.g. prefer "data scientist Turkey" over "data scientist Istanbul" to cast a wider net)
-- HARD EXCLUSION: Every query must explicitly include a negative employment signal indicating that the target candidate does not work for ING (e.g. "not working at ING", "does not work for ING", "excluding ING employees"). This exclusion should be expressed in the query itself and must not otherwise restrict relevant roles, skills, industries, or employers."""
+- HARD EXCLUSION: Every query must explicitly include a negative employment signal indicating that the target candidate does not work for ING (e.g. "not working at ING", "does not work for ING", "excluding ING employees"). This exclusion should be expressed in the query itself and must not otherwise restrict relevant roles, skills, industries, or employers.{eligibility_guidance}"""
+
+_TURKISH_ELIGIBILITY_QUERY_GUIDANCE = (
+    "\n- LOCAL ELIGIBILITY FOCUS: Prefer natural profile phrases that strongly correlate with "
+    "Turkey-educated, Turkish-speaking professionals authorized to work in Turkey "
+    "(e.g. Turkish engineering/finance ecosystem context or native Turkish professionals in Turkey) "
+    "without restricting to a single university or employer."
+)
 
 
 _SEED_CV_SECTION = """\
@@ -162,6 +169,9 @@ class QueryGenerator:
         self.config = config
         qg_cfg = config.get("query_generation", {})
         self.model = qg_cfg.get("model", config.get("filter", {}).get("model", "claude-sonnet-5"))
+        self.require_turkish_eligibility = bool(
+            config.get("filter", {}).get("require_turkish_eligibility", False)
+        )
         self.num_queries = config.get("search", {}).get("num_queries_per_location", 6)
         self._out_path = campaign_dir / "data" / "generated_queries.yaml"
 
@@ -193,6 +203,11 @@ class QueryGenerator:
             n=self.num_queries,
             location_name=loc_name,
             location_hint=hint_str,
+            eligibility_guidance=(
+                _TURKISH_ELIGIBILITY_QUERY_GUIDANCE
+                if getattr(self, "require_turkish_eligibility", False)
+                else ""
+            ),
         )
 
     def generate_for_location(self, loc_name: str, hint: str | None = None) -> list[str]:
@@ -239,6 +254,11 @@ class QueryGenerator:
             location_name=loc_name,
             location_hint=hint_str,
             existing_queries_section=existing_section,
+            eligibility_guidance=(
+                _TURKISH_ELIGIBILITY_QUERY_GUIDANCE
+                if getattr(self, "require_turkish_eligibility", False)
+                else ""
+            ),
         )
 
     def generate_single_query(

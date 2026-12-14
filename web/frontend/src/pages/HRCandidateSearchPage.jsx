@@ -114,6 +114,7 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
     locations: buildInitialLocations(""),
     platforms: ["github", "huggingface", "kaggle"],
     activityDays: 180,
+    requireTurkishEligibility: true,
     jobDescription: DEFAULT_JOB_DESCRIPTION,
     filterCriteria: DEFAULT_FILTER_CRITERIA,
   });
@@ -633,6 +634,7 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
       locations: buildInitialLocations(""),
       platforms: ["github", "huggingface", "kaggle"],
       activityDays: 180,
+      requireTurkishEligibility: true,
       jobDescription: DEFAULT_JOB_DESCRIPTION,
       filterCriteria: DEFAULT_FILTER_CRITERIA,
     });
@@ -656,6 +658,11 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
           ? template.platforms
           : ["github", "huggingface", "kaggle"],
       activityDays: Number(template.activityDays || 180),
+      requireTurkishEligibility:
+        template.requireTurkishEligibility === undefined ||
+        template.requireTurkishEligibility === null
+          ? true
+          : Boolean(template.requireTurkishEligibility),
       jobDescription: template.jobDescription || DEFAULT_JOB_DESCRIPTION,
       filterCriteria: template.filterCriteria || DEFAULT_FILTER_CRITERIA,
     });
@@ -744,6 +751,7 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
         locations: cleanedLocations,
         platforms: Array.isArray(createForm.platforms) ? createForm.platforms : [],
         activityDays: Number(createForm.activityDays || 180),
+        requireTurkishEligibility: createForm.requireTurkishEligibility ?? true,
         jobDescription: createForm.jobDescription,
         filterCriteria: createForm.filterCriteria,
       });
@@ -755,6 +763,7 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
           locations: cleanedLocations,
           platforms: Array.isArray(createForm.platforms) ? createForm.platforms : [],
           activityDays: Number(createForm.activityDays || 180),
+          requireTurkishEligibility: createForm.requireTurkishEligibility ?? true,
           jobDescription: createForm.jobDescription,
           filterCriteria: createForm.filterCriteria,
           sourceCampaignId: campaignId,
@@ -793,6 +802,7 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
       locations: buildInitialLocations(campaign.location || ""),
       platforms: ["github", "huggingface", "kaggle"],
       activityDays: 180,
+      requireTurkishEligibility: true,
       jobDescription: DEFAULT_JOB_DESCRIPTION,
       filterCriteria: DEFAULT_FILTER_CRITERIA,
     };
@@ -813,6 +823,7 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
             ? current.platforms
             : ["github", "huggingface", "kaggle"],
           activityDays: Number(current.activityDays || 180),
+          requireTurkishEligibility: Boolean(current.requireTurkishEligibility),
           jobDescription: current.jobDescription || DEFAULT_JOB_DESCRIPTION,
           filterCriteria: current.filterCriteria || DEFAULT_FILTER_CRITERIA,
         });
@@ -923,6 +934,9 @@ export default function HRCandidateSearchPage({ currentUser, onSignOut }) {
             ? editingPipelineConfig.platforms
             : [],
           activityDays: Number(editingPipelineConfig.activityDays || 180),
+          requireTurkishEligibility: Boolean(
+            editingPipelineConfig.requireTurkishEligibility
+          ),
           jobDescription: editingPipelineConfig.jobDescription,
           filterCriteria: editingPipelineConfig.filterCriteria,
         };

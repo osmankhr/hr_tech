@@ -3,6 +3,7 @@ import { Card } from "../../components/ui/Card";
 import { InputField } from "../../components/ui/InputField";
 import { SkillSelector } from "../../components/ui/SkillSelector";
 import { PlatformSourceSelector } from "./PlatformSourceSelector";
+import { TurkishEligibilityToggle } from "./TurkishEligibilityToggle";
 
 export function CampaignForm({
   form,
@@ -228,6 +229,14 @@ export function CampaignForm({
             }
             onActivityDaysChange={(nextDays) =>
               onPipelineConfigChange && onPipelineConfigChange("activityDays", nextDays)
+            }
+          />
+
+          <TurkishEligibilityToggle
+            checked={Boolean(pipelineConfig.requireTurkishEligibility)}
+            onChange={(nextVal) =>
+              onPipelineConfigChange &&
+              onPipelineConfigChange("requireTurkishEligibility", nextVal)
             }
           />
 

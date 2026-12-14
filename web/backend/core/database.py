@@ -151,6 +151,7 @@ def ensure_pipeline_tables():
         "ALTER TABLE candidates ADD COLUMN english_confidence_reason TEXT",
         "ALTER TABLE pipeline_campaign_templates ADD COLUMN platforms_json TEXT",
         "ALTER TABLE pipeline_campaign_templates ADD COLUMN activity_days INTEGER",
+        "ALTER TABLE pipeline_campaign_templates ADD COLUMN require_turkish_eligibility INTEGER DEFAULT 1",
     ]:
         try:
             conn.execute(alter_sql)

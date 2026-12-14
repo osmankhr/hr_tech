@@ -10,6 +10,7 @@ from core.config import ALLOWED_COMMUNITY_PLATFORMS, CANDIDATE_POOL_CAMPAIGNS_DI
 from core.database import get_connection
 from pipeline_progress import attach_pipeline_progress
 from services.campaign_service import (
+    _parse_bool_flag,
     _parse_platforms_json,
     _parse_template_locations,
     _remove_pipeline_campaign_dir,
@@ -454,6 +455,7 @@ def create_campaign_template(
     filter_criteria: str = Form(...),
     platforms_json: Optional[str] = Form(default=None),
     activity_days: Optional[int] = Form(default=DEFAULT_ACTIVITY_DAYS),
+    require_turkish_eligibility: Optional[str] = Form(default="true"),
     source_campaign_id: Optional[int] = Form(None),
     current_user=Depends(get_current_user),
 ):
@@ -463,6 +465,7 @@ def create_campaign_template(
     cleaned_locations = _parse_template_locations(locations_json)
     cleaned_platforms = _parse_platforms_json(platforms_json)
     validated_activity_days = _validate_activity_days(activity_days)
+    require_turkish = 1 if _parse_bool_flag(require_turkish_eligibility, default=True) else 0
 
     conn = get_connection()
 
@@ -481,12 +484,13 @@ def create_campaign_template(
             filter_criteria,
             platforms_json,
             activity_days,
+            require_turkish_eligibility,
             source_campaign_id,
             created_by_user_id,
             created_at,
             updated_at
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     """, (
         template_name.strip(),
         pipeline_description.strip(),
@@ -495,6 +499,7 @@ def create_campaign_template(
         filter_criteria,
         json.dumps(cleaned_platforms),
         validated_activity_days,
+        require_turkish,
         source_campaign_id,
         current_user["id"],
         now,
@@ -552,6 +557,8 @@ def list_campaign_templates(current_user=Depends(get_current_user)):
         except json.JSONDecodeError:
             item["platforms"] = []
         item["activity_days"] = int(item.get("activity_days") or DEFAULT_ACTIVITY_DAYS)
+        raw_req_tr = item.get("require_turkish_eligibility")
+        item["require_turkish_eligibility"] = True if raw_req_tr is None else bool(int(raw_req_tr))
         results.append(item)
 
     return results

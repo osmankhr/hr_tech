@@ -68,6 +68,7 @@ export function mapConfigVersionFromApi(version) {
     locations: Array.isArray(version.locations) ? version.locations : [],
     platforms: Array.isArray(version.platforms) ? version.platforms : [],
     activityDays: Number(version.activity_days || 180),
+    requireTurkishEligibility: Boolean(version.require_turkish_eligibility),
     jobDescription: version.job_description || "",
     filterCriteria: version.filter_criteria || "",
     pipelineDir: version.pipeline_dir,
@@ -85,6 +86,11 @@ export function mapCampaignTemplateFromApi(template) {
     locations: Array.isArray(template.locations) ? template.locations : [],
     platforms: Array.isArray(template.platforms) ? template.platforms : [],
     activityDays: Number(template.activity_days || 180),
+    requireTurkishEligibility:
+      template.require_turkish_eligibility === undefined ||
+      template.require_turkish_eligibility === null
+        ? true
+        : Boolean(template.require_turkish_eligibility),
     jobDescription: template.job_description || "",
     filterCriteria: template.filter_criteria || "",
     sourceCampaignId: template.source_campaign_id || null,

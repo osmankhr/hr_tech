@@ -45,6 +45,9 @@ export function PipelineConfigVersionList({ versions = [], loading }) {
                   ? ` + ${version.platforms.join(", ")} (${version.activityDays || 180}d)`
                   : " only"}
               </Badge>
+              {version.requireTurkishEligibility && (
+                <Badge tone="green">🇹🇷 T.C. &amp; Türkçe Filtresi Aktif</Badge>
+              )}
               {typeof version.acceptedCandidates === "number" && (
                 <Badge tone="amber">{version.acceptedCandidates} accepted</Badge>
               )}

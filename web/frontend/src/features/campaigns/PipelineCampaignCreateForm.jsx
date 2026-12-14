@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { PlatformSourceSelector } from "./PlatformSourceSelector";
+import { TurkishEligibilityToggle } from "./TurkishEligibilityToggle";
 
 export function PipelineCampaignCreateForm({
   form,
@@ -172,6 +173,11 @@ export function PipelineCampaignCreateForm({
         onPlatformsChange={(nextPlatforms) => onChange("platforms", nextPlatforms)}
         onActivityDaysChange={(nextDays) => onChange("activityDays", nextDays)}
         onOpenSettings={onOpenSettings}
+      />
+
+      <TurkishEligibilityToggle
+        checked={form.requireTurkishEligibility ?? true}
+        onChange={(nextVal) => onChange("requireTurkishEligibility", nextVal)}
       />
 
       <div className="mt-4 grid gap-4 xl:grid-cols-2">

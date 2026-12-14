@@ -186,9 +186,56 @@ Evaluate this candidate and return a JSON object with exactly these fields:
   "english_confidence_reason": "<one short phrase citing the specific evidence observed, e.g. 'profile written in English, mentions international MBA'>",
   "key_strength": "<one sentence describing the strongest qualification>",
   "main_concern": "<one sentence describing the main gap, or null if none>",
-  "reasoning": "<2-3 sentence explanation of the decision>"
+  "reasoning": "<2-3 sentence explanation of the decision>"{extra_json_fields}
 }}
 """
+
+_TURKISH_ELIGIBILITY_INSTRUCTIONS = """\
+
+## Turkish Work Authorization & Turkish Language Requirement (STRICT — DO NOT INFER FROM NAME ALONE)
+
+Additionally evaluate whether the candidate meets ING Hubs Türkiye's requirement for **Turkish citizenship / legal work authorization in Turkey AND fluent Turkish language proficiency**.
+**CRITICAL ANTI-BIAS RULE: NEVER reject, downgrade, or judge a candidate solely based on their personal name or perceived ethnicity.** Evaluate strictly from concrete profile evidence (education, languages, career history, and text):
+
+- **"ELIGIBLE"**: There is positive observable evidence in the profile of long-term Turkish ties and Turkish language fluency — for example:
+  1. High school, undergraduate, or graduate education at a university/school in Turkey (e.g. ODTÜ/METU, İTÜ, Boğaziçi, Bilkent, Koç, Sabancı, İstanbul Üniversitesi, Ege, Hacettepe, Yıldız Teknik, Marmara, etc.), OR
+  2. `Turkish` / `Türkçe` listed as `Native or bilingual proficiency` (or the profile/projects/posts themselves are written in fluent native-level Turkish), OR
+  3. An established multi-year career predominantly at domestic Turkish companies/banks (e.g. TEB, Garanti, Akbank, İş Bankası, Yapı Kredi, Trendyol, Hepsiburada, Turkcell, Softtech, OBSS, Logo, Havelsan, etc.) without contradictory foreign university + foreign native-language signals.
+  *(Note: Many native Turkish engineers write their LinkedIn profile in English and forget to list Turkish under Languages — Turkish university education and/or domestic Turkish career history is sufficient for "ELIGIBLE".)*
+
+- **"NOT_ELIGIBLE"**: The candidate's university education and/or prior career history is predominantly based abroad (for example, degrees and prior companies in Iran, India, Pakistan, Russia, Egypt, etc., such as Kharazmi University, Azad University Tehran, Rahgozin Rayane, Emdad Khodro, etc.) AND there is NO evidence of Turkish citizenship, Turkish degree education, or native/bilingual Turkish fluency — even if the profile header states "Istanbul, Türkiye" or lists Turkish only as non-native ("Professional working proficiency" / "Elementary" / "Limited"). Recommend **REJECT** when NOT_ELIGIBLE.
+
+- **"UNCERTAIN"**: The profile says "Türkiye"/"Istanbul" (or is a sparse GitHub/HuggingFace/Kaggle profile) and lacks clear university/country education, language, or identifiable domestic employer history to prove eligibility one way or the other. Do NOT recommend ACCEPT when UNCERTAIN; recommend **PENDING** for manual HR verification.
+"""
+
+_TURKISH_ELIGIBILITY_JSON_FIELDS = """,
+  "turkish_eligibility": "ELIGIBLE" | "NOT_ELIGIBLE" | "UNCERTAIN",
+  "turkish_eligibility_reason": "<one concise sentence citing exact education, language, or employer evidence observed>" """
+
+
+def _build_filter_text_excerpt(raw_text: str, max_chars: int = 3000) -> str:
+    """Keep profile prefix while preserving Education and Languages sections when truncated."""
+    text = raw_text or ""
+    if len(text) <= max_chars:
+        return text
+
+    preserved_chunks: list[str] = []
+    for heading, limit in (("## Education", 700), ("## Languages", 400)):
+        idx = text.find(heading)
+        if idx == -1 or idx < max_chars - 200:
+            continue
+        section_slice = text[idx:]
+        next_heading = section_slice.find("\n## ", len(heading))
+        if next_heading != -1:
+            section_slice = section_slice[:next_heading]
+        preserved_chunks.append(section_slice[:limit].strip())
+
+    if not preserved_chunks:
+        return text[:max_chars]
+
+    suffix = "\n\n" + "\n\n".join(preserved_chunks)
+    prefix_budget = max(800, max_chars - len(suffix) - 20)
+    return text[:prefix_budget].rstrip() + "\n...\n" + suffix.lstrip()
 
 _ING_EMPLOYER_PATTERN = re.compile(r"\bing\b", re.IGNORECASE)
 
@@ -229,6 +276,7 @@ class CandidateFilter:
         # campaigns at the old default of 6 workers, while ranking (default ~50 workers) barely
         # registers despite doing comparable work — raising this to match is the direct fix.
         self.max_workers = max(1, int(filter_cfg.get("max_workers", 20)))
+        self.require_turkish_eligibility = bool(filter_cfg.get("require_turkish_eligibility", False))
 
         criteria_path = campaign_dir / "input" / "filter_criteria.md"
         if not criteria_path.exists():
@@ -249,7 +297,7 @@ class CandidateFilter:
         return _extract_json(output)
 
     def _review_candidate(self, candidate: dict[str, Any]) -> dict[str, Any]:
-        text_excerpt = (candidate.get("text") or "")[:3000]
+        text_excerpt = _build_filter_text_excerpt(candidate.get("text") or "", max_chars=3000)
         summary = {
             "url": candidate.get("url"),
             "title": candidate.get("title"),
@@ -296,9 +344,16 @@ class CandidateFilter:
             t.start()
             typesafe_threads.append(t)
 
+        criteria_for_prompt = self.criteria
+        extra_json_fields = ""
+        if self.require_turkish_eligibility:
+            criteria_for_prompt = f"{self.criteria.rstrip()}\n{_TURKISH_ELIGIBILITY_INSTRUCTIONS}"
+            extra_json_fields = _TURKISH_ELIGIBILITY_JSON_FIELDS
+
         prompt = _PROMPT_TEMPLATE.format(
-            criteria=self.criteria,
+            criteria=criteria_for_prompt,
             candidate_json=prompt_trim.dumps(summary),
+            extra_json_fields=extra_json_fields,
         )
 
         review = self._call_model(prompt)
@@ -370,6 +425,42 @@ class CandidateFilter:
                 "main_concern": f"Candidate's current employer ({extracted_employer or 'unknown'}) appears to be ING.",
             }
 
+        extra_fields: dict[str, Any] = {}
+        if self.require_turkish_eligibility:
+            eligibility = str(review.get("turkish_eligibility") or "UNCERTAIN").strip().upper()
+            if eligibility not in {"ELIGIBLE", "NOT_ELIGIBLE", "UNCERTAIN"}:
+                eligibility = "UNCERTAIN"
+            eligibility_reason = str(review.get("turkish_eligibility_reason") or "").strip()
+
+            if eligibility == "NOT_ELIGIBLE" and review.get("recommendation") != "REJECT":
+                reason_suffix = f" ({eligibility_reason})" if eligibility_reason else ""
+                review = {
+                    **review,
+                    "recommendation": "REJECT",
+                    "main_concern": (
+                        "Candidate does not meet Turkish citizenship / work authorization & "
+                        f"Turkish language eligibility requirement{reason_suffix}."
+                    ),
+                }
+            elif eligibility == "UNCERTAIN" and review.get("recommendation") == "ACCEPT":
+                reason_suffix = f" ({eligibility_reason})" if eligibility_reason else ""
+                review = {
+                    **review,
+                    "recommendation": "PENDING",
+                    "main_concern": (
+                        "Turkish citizenship / work authorization & Turkish language eligibility could not "
+                        f"be verified from profile — manual HR verification required{reason_suffix}."
+                    ),
+                }
+
+            review = {
+                **review,
+                "turkish_eligibility": eligibility,
+                "turkish_eligibility_reason": eligibility_reason,
+            }
+            extra_fields["turkish_eligibility"] = eligibility
+            extra_fields["turkish_eligibility_reason"] = eligibility_reason
+
         return {
             **candidate,
             "location": extracted_location or candidate.get("location") or "",
@@ -377,6 +468,7 @@ class CandidateFilter:
             "extracted_employer": extracted_employer or "",
             "english_confidence": english_confidence,
             "english_confidence_reason": str(review.get("english_confidence_reason") or ""),
+            **extra_fields,
             "ai_review": review,
         }
 

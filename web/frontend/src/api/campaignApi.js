@@ -31,6 +31,10 @@ export const campaignApi = {
     formData.append("filter_criteria", payload.filterCriteria || "");
     formData.append("platforms_json", JSON.stringify(payload.platforms || []));
     formData.append("activity_days", String(payload.activityDays ?? 180));
+    formData.append(
+      "require_turkish_eligibility",
+      String(payload.requireTurkishEligibility ?? true)
+    );
 
     return httpClient.post(`/campaigns/${id}/pipeline/setup`, formData);
   },
@@ -54,6 +58,10 @@ export const campaignApi = {
     formData.append("filter_criteria", payload.filterCriteria || "");
     formData.append("platforms_json", JSON.stringify(payload.platforms || []));
     formData.append("activity_days", String(payload.activityDays ?? 180));
+    formData.append(
+      "require_turkish_eligibility",
+      String(payload.requireTurkishEligibility ?? true)
+    );
     if (payload.sourceCampaignId !== null && payload.sourceCampaignId !== undefined) {
       formData.append("source_campaign_id", String(payload.sourceCampaignId));
     }
@@ -93,6 +101,10 @@ export const campaignApi = {
     formData.append("filter_criteria", payload.filterCriteria || "");
     formData.append("platforms_json", JSON.stringify(payload.platforms || []));
     formData.append("activity_days", String(payload.activityDays ?? 180));
+    formData.append(
+      "require_turkish_eligibility",
+      String(payload.requireTurkishEligibility ?? true)
+    );
     return httpClient.put(`/campaigns/${id}/pipeline/config`, formData);
   },
 
